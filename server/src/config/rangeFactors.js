@@ -29,3 +29,4 @@ export function loadRangeFactors(filePath = DEFAULT_CSV_PATH) {
   }
   return factorsPromise;
 }
+

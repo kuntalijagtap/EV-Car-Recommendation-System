@@ -41,6 +41,14 @@ const userSchema = new mongoose.Schema(
       monthlyBudget: { type: Number, min: 0, default: 25000 },
       dailyCommuteKm: { type: Number, min: 1, max: 1000, default: 40 },
       familySize: { type: Number, min: 1, max: 10, default: 4 },
+      // Vehicle-buying preferences learned from explicit requests in the advisor.
+      vehicleBudgetLakh: { type: Number, min: 1, max: 1000, default: null },
+      minimumRangeKm: { type: Number, min: 1, max: 3000, default: null },
+      preferenceMemoryUpdatedAt: { type: Date, default: null },
+      recentVehicleViews: [{
+        evId: { type: mongoose.Schema.Types.ObjectId, ref: 'EV', required: true },
+        viewedAt: { type: Date, default: Date.now },
+      }],
       homeCharging: { type: Boolean, default: true },
       preferredBodyType: {
         type: String,

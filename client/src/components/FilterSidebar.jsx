@@ -7,8 +7,16 @@ export default function FilterSidebar({
   onChange,
   onReset,
 }) {
-  const bodyTypes = ['SUV', 'Sedan', 'Hatchback', 'MUV', 'Crossover'];
+  const bodyTypes = Array.isArray(metadata?.bodyTypes) ? metadata.bodyTypes : ['SUV', 'Sedan', 'Hatchback', 'MUV', 'Crossover'];
+  const seatCapacities = Array.isArray(metadata?.seatCapacities) ? metadata.seatCapacities : [5];
   const brands = metadata?.brands || [];
+  const priceMin = Math.floor(Number(metadata?.price?.min ?? 800000) / 100000) * 100000;
+  const priceMax = Math.max(priceMin + 100000, Math.ceil(Number(metadata?.price?.max ?? 8000000) / 100000) * 100000);
+  const rangeMin = Math.max(0, Math.floor(Number(metadata?.range?.min ?? 200) / 25) * 25);
+  const rangeMax = Math.max(rangeMin + 25, Math.ceil(Number(metadata?.range?.max ?? 700) / 25) * 25);
+  const budgetValue = Math.min(priceMax, Math.max(priceMin, Number(filters.maxPrice) || priceMax));
+  const minRangeValue = Math.min(rangeMax, Math.max(rangeMin, Number(filters.minRange) || rangeMin));
+  const formatBudget = (value) => value >= 10000000 ? `₹${(value / 10000000).toFixed(1)} Cr` : `₹${(value / 100000).toFixed(0)} L`;
 
   const handleBodyTypeToggle = (type) => {
     const current = filters.bodyType ? filters.bodyType.split(',') : [];
@@ -61,7 +69,7 @@ export default function FilterSidebar({
           <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
           <input
             type="text"
-            placeholder="e.g. Nexon, Seal, 500km..."
+            placeholder="e.g. Nexon, Seal, Tata..."
             value={filters.search || ''}
             onChange={(e) => onChange('search', e.target.value)}
             className="w-full rounded-xl border border-aurora-border bg-aurora-base py-2 pl-9 pr-3 text-xs text-aurora-text placeholder-slate-500 transition focus:border-aurora-violet focus:outline-none"
@@ -77,23 +85,23 @@ export default function FilterSidebar({
           </label>
           <span className="font-mono text-xs font-bold text-aurora-lime">
             {filters.maxPrice
-              ? `₹${(filters.maxPrice / 100000).toFixed(1)} Lakh`
+              ? formatBudget(budgetValue)
               : 'Any Budget'}
           </span>
         </div>
         <input
           type="range"
-          min="800000"
-          max="8000000"
+          min={priceMin}
+          max={priceMax}
           step="100000"
-          value={filters.maxPrice || 8000000}
+          value={budgetValue}
           onChange={(e) => onChange('maxPrice', Number(e.target.value))}
           className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-aurora-raised accent-violet-500"
         />
         <div className="flex justify-between text-[11px] text-slate-500 mt-1 font-mono">
-          <span>₹8L</span>
-          <span>₹40L</span>
-          <span>₹80L+</span>
+          <span>{formatBudget(priceMin)}</span>
+          <span>{formatBudget(Math.round((priceMin + priceMax) / 2 / 100000) * 100000)}</span>
+          <span>{formatBudget(priceMax)}</span>
         </div>
       </div>
 
@@ -104,22 +112,22 @@ export default function FilterSidebar({
             Min Claimed Range
           </label>
           <span className="font-mono text-xs font-bold text-aurora-blue">
-            {filters.minRange ? `${filters.minRange} km+` : 'Any'}
+            {filters.minRange ? `${minRangeValue} km+` : 'Any'}
           </span>
         </div>
         <input
           type="range"
-          min="200"
-          max="700"
+          min={rangeMin}
+          max={rangeMax}
           step="25"
-          value={filters.minRange || 200}
+          value={minRangeValue}
           onChange={(e) => onChange('minRange', Number(e.target.value))}
           className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-aurora-raised accent-blue-500"
         />
         <div className="flex justify-between text-[11px] text-slate-500 mt-1 font-mono">
-          <span>200 km</span>
-          <span>450 km</span>
-          <span>700 km</span>
+          <span>{rangeMin} km</span>
+          <span>{Math.round((rangeMin + rangeMax) / 2 / 25) * 25} km</span>
+          <span>{rangeMax} km</span>
         </div>
       </div>
 
@@ -155,6 +163,7 @@ export default function FilterSidebar({
           Manufacturers
         </label>
         <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+          {brands.length === 0 && <p className="px-1.5 py-2 text-xs text-slate-500">No manufacturers have more than 2 EVs yet.</p>}
           {brands.map((b) => {
             const isChecked = currentBrands.includes(b.name);
             return (
@@ -186,7 +195,7 @@ export default function FilterSidebar({
           Seats
         </label>
         <div className="grid grid-cols-3 gap-2">
-          {[4, 5, 7].map((s) => (
+          {seatCapacities.map((s) => (
             <button
               key={s}
               type="button"
@@ -200,6 +209,7 @@ export default function FilterSidebar({
               {s} Seats
             </button>
           ))}
+          {seatCapacities.length === 0 && <p className="col-span-3 text-xs text-slate-500">No seating-capacity data available.</p>}
         </div>
       </div>
     </div>

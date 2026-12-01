@@ -125,7 +125,7 @@ export default function ComparePage() {
               {ev && <button type="button" onClick={() => replaceVehicle(slot, '')} aria-label={`Remove ${ev.name}`} className="absolute right-2 top-2 rounded-full bg-white/95 p-2 text-slate-600 shadow transition hover:bg-rose-50 hover:text-rose-700"><X className="h-4 w-4" /></button>}
             </div>
             <div className="p-3.5">
-              {ev && <><p style={{ color: '#15803d' }} className="truncate text-xs font-medium">{displayBrandName(ev.brandId?.name) || 'Electric vehicle'}</p><p style={{ color: '#0f172a' }} className="mt-0.5 min-h-10 font-display text-sm font-bold leading-5">{displayModelAndVariant(ev.name, ev.brandId?.name, ev.variant)}</p><p style={{ color: '#0f172a' }} className="mt-1 flex items-center gap-1 text-sm font-bold"><BatteryCharging className="h-4 w-4 text-emerald-600" />{lakhPrice(ev.price?.exShowroom)}</p></>}
+              {ev && <><p className="truncate text-xs font-semibold text-emerald-800">{displayBrandName(ev.brandId?.name) || 'Electric vehicle'}</p><h3 style={{ color: '#000000', WebkitTextFillColor: '#000000', fontFamily: 'Arial, sans-serif' }} className="mt-1 min-h-12 line-clamp-2 text-base font-extrabold leading-6 tracking-tight !text-black">{displayModelAndVariant(ev.name, ev.brandId?.name, ev.variant) || ev.name || ev.brandId?.name || 'EV name unavailable'}</h3><p style={{ color: '#0f172a' }} className="mt-1 flex items-center gap-1 text-sm font-bold"><BatteryCharging className="h-4 w-4 text-emerald-600" />{lakhPrice(ev.price?.exShowroom)}</p></>}
               <button type="button" id={ev ? `compare-car-${slot}` : undefined} disabled={disabled} onClick={() => { if (!disabled) { setPickerQuery(''); setOpenSlot(pickerOpen ? null : slot); } }} aria-expanded={pickerOpen} aria-haspopup="dialog" className="mt-3 flex w-full items-center justify-between rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-[#0f172a] transition hover:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"><span>{ev ? 'Change car' : 'Select a car'}</span><ChevronDown className="h-4 w-4" /></button>
             </div>
           </article>;
@@ -137,7 +137,7 @@ export default function ComparePage() {
     {openSlot != null && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpenSlot(null); }}>
       <section role="dialog" aria-modal="true" aria-labelledby="compare-picker-heading" className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <header className="flex items-start justify-between gap-4 border-b border-slate-100 p-4 sm:p-5">
-          <div><h2 id="compare-picker-heading" className="font-display text-lg font-bold text-slate-900">Choose an electric car</h2><p className="mt-1 text-sm text-slate-600">Select car {openSlot + 1} · {catalog.length} cars available</p></div>
+          <div><h2 id="compare-picker-heading" className="font-display text-lg font-bold text-[#020617]">Choose an electric car</h2><p className="mt-1 text-sm text-slate-600">Select car {openSlot + 1} · {catalog.length} cars available</p></div>
           <button type="button" onClick={() => setOpenSlot(null)} aria-label="Close car picker" className="rounded-full p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"><X className="h-5 w-5" /></button>
         </header>
         <label className="relative mx-4 mt-4 block sm:mx-5">
@@ -151,7 +151,7 @@ export default function ComparePage() {
             const model = displayModelAndVariant(item.name, item.brandId?.name, item.variant);
             return <button type="button" role="option" aria-selected={String(item._id) === pickerCurrentId} key={item._id} onClick={() => pickerCurrentId ? replaceVehicle(openSlot, String(item._id)) : chooseVehicle(openSlot, String(item._id))} className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5 text-left transition hover:border-emerald-400 hover:bg-emerald-50/60 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
               <span className="relative h-[4.5rem] w-28 shrink-0 overflow-hidden rounded-lg bg-slate-100"><CarFront className="absolute inset-0 m-auto h-6 w-6 text-slate-400" />{photo && <img src={photo} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" onError={(event) => { event.currentTarget.style.display = 'none'; }} />}</span>
-              <span className="min-w-0 flex-1"><b className="block text-sm font-bold leading-5 text-slate-900">{brand} {model}</b><small className="mt-1 block truncate text-xs text-slate-600">{item.variant || 'Standard variant'}</small><strong className="mt-1 block text-sm font-semibold text-emerald-800">{lakhPrice(item.price?.exShowroom)}</strong></span>
+              <span className="min-w-0 flex-1"><b style={{ color: '#000000', WebkitTextFillColor: '#000000' }} className="block text-sm font-extrabold leading-5">{brand} {model}</b><small className="mt-1 block truncate text-xs text-[#475569]">{item.variant || 'Standard variant'}</small><strong className="mt-1 block text-sm font-semibold text-[#166534]">{lakhPrice(item.price?.exShowroom)}</strong></span>
             </button>;
           })}
           {pickerCars.length === 0 && <p className="col-span-full py-10 text-center text-sm text-slate-600">{catalog.length ? 'No cars match that search.' : 'Loading the EV catalog...'}</p>}
@@ -190,7 +190,7 @@ export default function ComparePage() {
                     <div className="flex h-[142px] w-full shrink-0 items-end justify-center border-b border-slate-200">
                       {valid && <div className="relative w-12 max-w-full rounded-t-lg evora-green-gradient" style={{ height: `${Math.max(value === 0 ? 4 : 8, value / max * 100)}%` }} />}
                     </div>
-                    <span className="mt-2 line-clamp-2 h-8 w-full shrink-0 text-[10px] font-medium leading-3 text-[#334155]">{ev.brandId?.name} {ev.name}</span>
+                    <span className="mt-2 line-clamp-2 h-8 w-full shrink-0 text-[11px] font-semibold leading-4 text-[#0f172a]">{displayBrandName(ev.brandId?.name)} {displayModelAndVariant(ev.name, ev.brandId?.name, ev.variant)}</span>
                     <small className="mt-1 line-clamp-1 h-4 w-full shrink-0 text-[9px] leading-3 text-slate-500">{ev.variant || 'Standard'}</small>
                   </div>;
                 })}

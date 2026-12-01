@@ -3,6 +3,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { EV } from '../models/EV.js';
 import { Review } from '../models/Review.js';
 import { Conversation } from '../models/Conversation.js';
+import { Wishlist } from '../models/Wishlist.js';
 import { calculateRangeComfortScore, conditionMultiplier, rangeComfort, runningCost, toCard } from '../services/rangeService.js';
 
 /* ------------------------------------------------------------------ helpers */
@@ -121,12 +122,18 @@ function makeTools(ctx) {
       const modelKey = (ev) => `${(ev.brandId?.name || '').trim().toLowerCase()}|${(ev.name || '').trim().toLowerCase()}`;
       const excludedModels = new Set([...(ctx.excludePreviouslyShown ? ctx.seenModelKeys || [] : []), ...(Array.isArray(excludeModels) ? excludeModels.map((name) => String(name).trim().toLowerCase()) : [])]);
       if (excludedModels.size) evs = evs.filter((ev) => !excludedModels.has(modelKey(ev)) && !excludedModels.has((ev.name || '').trim().toLowerCase()));
+      if (ctx.preferenceHistory?.length && !name && !ids?.length) {
+        const historyModels = new Set(ctx.preferenceHistory.map((item) => `${String(item.car.brand || '').trim().toLowerCase()}|${String(item.car.name || '').trim().toLowerCase()}`));
+        evs = evs.filter((ev) => !historyModels.has(modelKey(ev)));
+      }
       let cards = evs.map((e) => toCard(e, km, ctx.multiplier));
       if (minRangeKm) cards = cards.filter((c) => (c.realWorldRangeKm ?? c.claimedRangeKm ?? 0) >= minRangeKm);
       // one card per model (cheapest variant that fits) so the user sees variety, not 3 Nexons
       const seen = new Set();
       const sorter = sortBy === 'range' ? (a, b) => (b.realWorldRangeKm ?? b.claimedRangeKm ?? 0) - (a.realWorldRangeKm ?? a.claimedRangeKm ?? 0)
-        : km && sortBy !== 'price' ? (a, b) => (b.comfort?.score || 0) - (a.comfort?.score || 0) || a.priceExShowroom - b.priceExShowroom
+        : sortBy === 'price' ? (a, b) => a.priceExShowroom - b.priceExShowroom
+        : hasPersonalPreferences(ctx.preferences, ctx.preferenceHistory) && !name && !ids?.length ? (a, b) => personalizedScore(b, ctx.preferences, ctx.preferenceHistory) - personalizedScore(a, ctx.preferences, ctx.preferenceHistory) || a.priceExShowroom - b.priceExShowroom
+            : km ? (a, b) => (b.comfort?.score || 0) - (a.comfort?.score || 0) || a.priceExShowroom - b.priceExShowroom
           : (a, b) => a.priceExShowroom - b.priceExShowroom;
       cards.sort(sorter);
       cards = cards.filter((c) => { const k = `${c.brand}-${c.name}`; if (seen.has(k)) return false; seen.add(k); return true; });
@@ -146,6 +153,49 @@ function makeTools(ctx) {
       return ev ? { name: ev.name, ...runningCost(ev, dailyKm || ctx.dailyKm || 40) } : { error: 'not found' };
     },
   };
+}
+
+function hasPersonalPreferences(preferences = {}, history = []) {
+  return Boolean(history.length || preferences.dailyKm || preferences.maxPriceLakh || preferences.minRangeKm || preferences.bodyType || preferences.minSeats);
+}
+
+// Content-based preference score. Each available preference contributes a
+// normalized 0–100 match, and missing preferences are omitted from the average.
+function personalizedScore(car, preferences = {}, history = []) {
+  const parts = [];
+  if (preferences.dailyKm && car.comfort) parts.push([car.comfort.score, 0.3]);
+  if (preferences.maxPriceLakh && car.priceExShowroom != null) {
+    const budget = preferences.maxPriceLakh * 100000;
+    parts.push([Math.max(0, Math.min(100, 100 - Math.max(0, car.priceExShowroom - budget) / budget * 100)), 0.2]);
+  }
+  if (preferences.minRangeKm) {
+    const range = car.realWorldRangeKm ?? car.claimedRangeKm;
+    if (range != null) parts.push([Math.min(100, range / preferences.minRangeKm * 100), 0.1]);
+  }
+  if (preferences.bodyType) {
+    const normalizeType = (value) => /^(mpv|muv)$/i.test(String(value || '')) ? 'muv' : String(value || '').toLowerCase();
+    parts.push([normalizeType(car.bodyType) === normalizeType(preferences.bodyType) ? 100 : 0, 0.1]);
+  }
+  if (preferences.minSeats && car.seats != null) parts.push([Math.min(100, car.seats / preferences.minSeats * 100), 0.1]);
+  if (history.length) {
+    const similarity = (candidate, liked) => {
+      const fields = [];
+      if (candidate.bodyType && liked.bodyType) fields.push([String(candidate.bodyType).toLowerCase() === String(liked.bodyType).toLowerCase() ? 1 : 0, 0.15]);
+      if (candidate.brand && liked.brand) fields.push([String(candidate.brand).toLowerCase() === String(liked.brand).toLowerCase() ? 1 : 0, 0.1]);
+      const numericMatch = (left, right) => right > 0 ? Math.max(0, 1 - Math.abs(left - right) / Math.max(left, right)) : null;
+      if (candidate.priceExShowroom && liked.priceExShowroom) fields.push([numericMatch(candidate.priceExShowroom, liked.priceExShowroom), 0.25]);
+      const candidateRange = candidate.realWorldRangeKm ?? candidate.claimedRangeKm;
+      const likedRange = liked.realWorldRangeKm ?? liked.claimedRangeKm;
+      if (candidateRange && likedRange) fields.push([numericMatch(candidateRange, likedRange), 0.3]);
+      if (candidate.batteryKwh && liked.batteryKwh) fields.push([numericMatch(candidate.batteryKwh, liked.batteryKwh), 0.2]);
+      const weight = fields.reduce((sum, [, w]) => sum + w, 0);
+      return weight ? fields.reduce((sum, [value, w]) => sum + value * w, 0) / weight : 0;
+    };
+    const weight = history.reduce((sum, item) => sum + item.weight, 0);
+    if (weight) parts.push([history.reduce((sum, item) => sum + similarity(car, item.car) * item.weight, 0) / weight * 100, 0.2]);
+  }
+  const totalWeight = parts.reduce((sum, [, weight]) => sum + weight, 0);
+  return totalWeight ? parts.reduce((sum, [score, weight]) => sum + score * weight, 0) / totalWeight : 0;
 }
 
 const S = Type;
@@ -169,7 +219,7 @@ const SYSTEM = `You are EVora, a friendly, conversational assistant focused on e
 - When recommending or naming specific cars, prices or specs, you MUST use the tools and ONLY cars they return. Never invent cars, prices or specs. If nothing matches, say so and suggest relaxing a filter.
 - Use each car's natural make, model, and trim name once. Database model names may already include the make, so do not repeat it. Do not emit HTML entities or non-breaking spaces in car names.
 - If the user asks for different or more cars after recommendations, use searchEVs with excludeIds containing cars already shown in this conversation, while keeping their budget and other preferences.
-- If saved profile preferences appear in the context, use them for distance, family seating and preferred body type unless the user gives a different preference in the current chat.
+- If saved profile preferences or vehicle interest history appear in the context, use them for general recommendations unless the user gives different preferences in the current chat.
 - When the user asks "which is better / more suitable" or names two or more cars: call searchEVs once per named car (using name), then give a clear verdict. State the winner for THEIR situation first, then 2-3 reasons (range vs daily distance, price, seats/boot, rating), then who the other car suits better. Ask what they value most if it is unclear. Do not just list specs.
 - A one-way commute ("office is 25 km away") means daily distance = 2 x that (50 km). Pass it as dailyKm.
 - The context line tells you the traffic/terrain/driving style assumptions already applied to all ranges. Mention them briefly when explaining range.
@@ -395,17 +445,68 @@ export async function chat(req, res, next) {
     }
     // conditions come from this message + earlier user messages in the same chat
     const allUserText = [...convo.messages.filter((m) => m.role === 'user').map((m) => m.content), text].join(' . ');
+    const currentNeeds = parseNeeds(text);
     const profile = req.user?.profile || {};
+    // Keep explicitly stated buying preferences between chats for signed-in users.
+    if (req.user) {
+      const updates = {};
+      if (currentNeeds.dailyKm) updates['profile.dailyCommuteKm'] = currentNeeds.dailyKm;
+      if (currentNeeds.maxPriceLakh) updates['profile.vehicleBudgetLakh'] = currentNeeds.maxPriceLakh;
+      if (currentNeeds.minRangeKm) updates['profile.minimumRangeKm'] = currentNeeds.minRangeKm;
+      if (currentNeeds.minSeats) updates['profile.familySize'] = currentNeeds.minSeats;
+      if (currentNeeds.bodyType) updates['profile.preferredBodyType'] = /mpv|muv/i.test(currentNeeds.bodyType) ? 'MUV' : currentNeeds.bodyType[0].toUpperCase() + currentNeeds.bodyType.slice(1).toLowerCase();
+      if (Object.keys(updates).length) {
+        updates['profile.preferenceMemoryUpdatedAt'] = new Date();
+        await req.user.updateOne({ $set: updates });
+        for (const [key, value] of Object.entries(updates)) {
+          const field = key.split('.').at(-1);
+          profile[field] = value;
+        }
+      }
+    }
     const introducedName = [...allUserText.matchAll(/(?:my name is|call me)\s+([a-z][a-z .'-]{1,40})/ig)].at(-1)?.[1]?.trim();
     const conditions = inferRangeConditions([allUserText, profile.city || ''].filter(Boolean).join(' . '));
     const { multiplier } = await conditionMultiplier(conditions);
     const mentionedPreferences = parseNeeds(allUserText);
     const preferences = {
       ...mentionedPreferences,
-      dailyKm: mentionedPreferences.dailyKm ?? (Number(profile.dailyCommuteKm) || null),
-      minSeats: mentionedPreferences.minSeats ?? (Number(profile.familySize) || null),
-      bodyType: mentionedPreferences.bodyType ?? (profile.preferredBodyType && profile.preferredBodyType !== 'Any' ? profile.preferredBodyType : null),
+      dailyKm: currentNeeds.dailyKm ?? mentionedPreferences.dailyKm ?? (Number(profile.dailyCommuteKm) || null),
+      maxPriceLakh: currentNeeds.maxPriceLakh ?? mentionedPreferences.maxPriceLakh ?? profile.vehicleBudgetLakh ?? null,
+      minRangeKm: currentNeeds.minRangeKm ?? mentionedPreferences.minRangeKm ?? profile.minimumRangeKm ?? null,
+      minSeats: currentNeeds.minSeats ?? mentionedPreferences.minSeats ?? (Number(profile.familySize) || null),
+      bodyType: currentNeeds.bodyType ?? mentionedPreferences.bodyType ?? (profile.preferredBodyType && profile.preferredBodyType !== 'Any' ? profile.preferredBodyType : null),
     };
+    let preferenceHistory = [];
+    if (req.user) {
+      const viewed = [...(profile.recentVehicleViews || [])].slice(-20).reverse();
+      const viewedIds = viewed.map((entry) => String(entry.evId?._id || entry.evId)).filter((id) => mongoose.Types.ObjectId.isValid(id));
+      const savedRows = await Wishlist.find({ userId: req.user._id }).sort({ updatedAt: -1 }).limit(12).select('evId').lean();
+      const savedIds = savedRows.map((row) => String(row.evId));
+      const orderedIds = [...new Set([...savedIds, ...viewedIds])];
+      const historyEvs = orderedIds.length ? await EV.find({ _id: { $in: orderedIds } }).populate('brandId', 'name').lean() : [];
+      const byId = new Map(historyEvs.map((ev) => [String(ev._id), ev]));
+      const viewedPosition = new Map(viewedIds.map((id, index) => [id, index]));
+      const savedSet = new Set(savedIds);
+      preferenceHistory = orderedIds.map((id) => {
+        const ev = byId.get(id);
+        if (!ev) return null;
+        const recencyWeight = 1 / (1 + (viewedPosition.get(id) ?? viewedIds.length));
+        return {
+          weight: savedSet.has(id) ? 1.5 : recencyWeight,
+          car: {
+            name: ev.name,
+            bodyType: ev.bodyType,
+            brand: ev.brandId?.name,
+            priceExShowroom: ev.price?.exShowroom,
+            realWorldRangeKm: ev.range?.realWorldEstimateCity && ev.range?.realWorldEstimateHighway
+              ? Math.round((ev.range.realWorldEstimateCity + ev.range.realWorldEstimateHighway) / 2)
+              : ev.range?.realWorldEstimateCity || ev.range?.realWorldEstimateHighway,
+            claimedRangeKm: ev.range?.claimedWltp || ev.range?.claimedNedc,
+            batteryKwh: ev.battery?.capacityKwh,
+          },
+        };
+      }).filter(Boolean);
+    }
     const previousAssistant = [...convo.messages].reverse().find((message) => message.role === 'assistant' && message.recommendedEvIds?.length);
     const seenEvIds = [...new Set(convo.messages.flatMap((message) => (message.recommendedEvIds || []).map(String)))];
     const seenEvs = seenEvIds.length ? await EV.find({ _id: { $in: seenEvIds } }).populate('brandId', 'name').select('name brandId').lean() : [];
@@ -415,6 +516,7 @@ export async function chat(req, res, next) {
       conditions,
       dailyKm: preferences.dailyKm,
       preferences,
+      preferenceHistory,
       profile: {
         city: profile.city || null,
         homeCharging: typeof profile.homeCharging === 'boolean' ? profile.homeCharging : null,
@@ -434,9 +536,12 @@ export async function chat(req, res, next) {
       ctx.dailyKm && `usual daily distance: ${ctx.dailyKm} km`,
       preferences.minSeats && `family size: ${preferences.minSeats}`,
       preferences.bodyType && `preferred body type: ${preferences.bodyType}`,
+      preferences.maxPriceLakh && `preferred vehicle budget: up to ₹${preferences.maxPriceLakh} lakh`,
+      preferences.minRangeKm && `preferred minimum range: ${preferences.minRangeKm} km`,
+      preferenceHistory.length && `recently viewed and saved EVs are used as interest signals`,
       ctx.profile.homeCharging !== null && `home charging: ${ctx.profile.homeCharging ? 'available' : 'not available'}`,
     ].filter(Boolean).join('; ');
-    const context = `[Context: assumed ${conditions.trafficCondition} traffic, ${conditions.terrainType} terrain, ${conditions.drivingStyle} driving; range multiplier ${multiplier.toFixed(2)}x already applied to all ranges.${profileContext ? ` Saved profile: ${profileContext}.` : ''}]\n`;
+    const context = `[Context: assumed ${conditions.trafficCondition} traffic, ${conditions.terrainType} terrain, ${conditions.drivingStyle} driving; range multiplier ${multiplier.toFixed(2)}x already applied to all ranges.${profileContext ? ` Saved profile: ${profileContext}.` : ''}${req.user ? ' Use these saved preferences to rank general recommendations; a new preference in the current message takes priority.' : ''}]\n`;
     let out;
     let geminiError;
     let groqError;

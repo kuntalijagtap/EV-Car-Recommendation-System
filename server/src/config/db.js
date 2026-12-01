@@ -37,3 +37,4 @@ export async function connectDB() {
 export function checkIsReplicaSet() {
   return isReplicaSet;
 }
+

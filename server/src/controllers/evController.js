@@ -179,6 +179,22 @@ export async function getEVById(req, res, next) {
       return res.status(404).json({ success: false, message: 'Vehicle not found.' });
     }
 
+    // Save a small, recent-only viewing history for personalized recommendations.
+    if (req.user) {
+      try {
+        await req.user.updateOne({
+          $push: {
+            'profile.recentVehicleViews': {
+              $each: [{ evId: ev._id, viewedAt: new Date() }],
+              $slice: -30,
+            },
+          },
+        });
+      } catch (historyError) {
+        console.warn('Could not save this EV to the user view history:', historyError.message);
+      }
+    }
+
     res.status(200).json({
       success: true,
       data: ev,
@@ -286,7 +302,7 @@ export async function getComparisonVariants(req, res, next) {
  */
 export async function getCatalogMetadata(req, res, next) {
   try {
-    const [priceRange, rangeRange, batteryRange, bodyTypes, brands] = await Promise.all([
+    const [priceRange, rangeRange, batteryRange, bodyTypes, seatCapacities, brandCounts] = await Promise.all([
       EV.aggregate([
         { $match: { 'price.exShowroom': { $ne: null } } },
         {
@@ -318,8 +334,19 @@ export async function getCatalogMetadata(req, res, next) {
         },
       ]),
       EV.distinct('bodyType', { bodyType: { $ne: null } }),
-      Brand.find().select('name logoUrl activeEvCount').sort({ name: 1 }),
+      EV.distinct('dimensions.seatingCapacity', { 'dimensions.seatingCapacity': { $ne: null } }),
+      EV.aggregate([
+        { $match: { brandId: { $ne: null } } },
+        { $group: { _id: '$brandId', count: { $sum: 1 } } },
+        { $match: { count: { $gt: 2 } } },
+      ]),
     ]);
+    const brandCountsById = new Map(brandCounts.map(({ _id, count }) => [String(_id), count]));
+    const brandsWithMoreThanTwoModels = await Brand.find({ _id: { $in: brandCounts.map(({ _id }) => _id) } })
+      .select('name logoUrl').lean();
+    const brands = brandsWithMoreThanTwoModels
+      .map((brand) => ({ ...brand, activeEvCount: brandCountsById.get(String(brand._id)) || 0 }))
+      .sort((a, b) => a.name.localeCompare(b.name));
 
     res.status(200).json({
       success: true,
@@ -328,6 +355,7 @@ export async function getCatalogMetadata(req, res, next) {
         range: rangeRange[0] || { min: 200, max: 700 },
         battery: batteryRange[0] || { min: 15, max: 90 },
         bodyTypes: bodyTypes.sort(),
+        seatCapacities: seatCapacities.map(Number).filter(Number.isFinite).sort((a, b) => a - b),
         brands,
       },
     });
