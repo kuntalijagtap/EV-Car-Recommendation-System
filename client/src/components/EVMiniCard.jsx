@@ -30,6 +30,7 @@ export default function EVMiniCard({ ev, onCompare, isCompared = false, compareD
           {ev.rating > 0 && <span className="inline-flex items-center gap-1"><Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" />{ev.rating}</span>}
         </div>
         {ev.comfort && <p className="text-[11px] text-aurora-muted">Range comfort: <b>{ev.comfort.label}</b></p>}
+        {ev.reason && <p className="text-[11px] font-medium text-emerald-700">{ev.reason}</p>}
       </div>
       <div className="px-3.5 pb-3.5">
         <div className="flex gap-2">

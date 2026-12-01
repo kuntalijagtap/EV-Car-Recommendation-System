@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import WishlistButton from '../components/WishlistButton';
 import ReviewPanel from '../components/ReviewPanel';
+import EVMiniCard from '../components/EVMiniCard';
 import EMICalculator from '../components/EMICalculator';
 import { getVehicleImage } from '../services/vehicleImage';
 
@@ -35,6 +36,7 @@ export default function EVDetailPage() {
   const [activeImage, setActiveImage] = useState(0);
   const [imageFailed, setImageFailed] = useState(false);
   const [activeTab, setActiveTab] = useState('specs');
+  const [related, setRelated] = useState({ similar: [], alsoSaved: [] });
 
   useEffect(() => {
     async function fetchEV() {
@@ -51,6 +53,15 @@ export default function EVDetailPage() {
       }
     }
     fetchEV();
+  }, [id]);
+
+  useEffect(() => {
+    let active = true;
+    setRelated({ similar: [], alsoSaved: [] });
+    api.get(`/evs/${id}/similar`)
+      .then((res) => { if (active && res.data.success) setRelated(res.data.data); })
+      .catch(() => {});
+    return () => { active = false; };
   }, [id]);
 
   useEffect(() => setActiveImage(0), [id]);
@@ -403,6 +414,12 @@ export default function EVDetailPage() {
 
       </div>
       <ReviewPanel evId={ev._id} evName={`${brand.name || ''} ${ev.name}`} />
+      {[['Similar EVs', related.similar], ['People who saved this also saved', related.alsoSaved]].map(([title, list]) => list.length > 0 && (
+        <section key={title}>
+          <h2 className="mb-4 font-display text-xl font-semibold text-aurora-text">{title}</h2>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{list.map((car) => <EVMiniCard key={car._id} ev={car} />)}</div>
+        </section>
+      ))}
     </div>
   );
 }

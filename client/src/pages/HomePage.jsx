@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { ArrowRight, BatteryCharging, Gauge, MessageCircle, MoveUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import EVMiniCard from '../components/EVMiniCard';
 import { getVehicleImage } from '../services/vehicleImage';
 
 const money = (value) => value ? `₹${(value / 100000).toFixed(1)} lakh` : 'Price on request';
@@ -32,6 +34,8 @@ export default function HomePage() {
   const [vehicles, setVehicles] = useState([]);
   const [reviews, setReviews] = useState([]);
   const [stats, setStats] = useState(null);
+  const [recommended, setRecommended] = useState([]);
+  const { isAuthenticated } = useAuth();
   const [reviewPage, setReviewPage] = useState(0);
   const [videoIndex, setVideoIndex] = useState(0);
   const videos = [{ id: 'eTnu_E-bj0s', title: 'All charging questions answered', source: 'TATA.ev' }, { id: 'uDQcdNFtiOk', title: 'EV batteries and chargers', source: 'Know Your Hyundai' }];
@@ -50,6 +54,15 @@ export default function HomePage() {
     });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!isAuthenticated) { setRecommended([]); return undefined; }
+    api.get('/evs/recommendations?limit=3')
+      .then((res) => { if (active && res.data.success && res.data.strategy !== 'popular') setRecommended(res.data.data || []); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isAuthenticated]);
 
   const vehiclesWithPhotos = vehicles.filter((ev) => getVehicleImage(ev));
   const reviewPages = Math.max(1, Math.ceil(reviews.length / 3));
@@ -93,6 +106,13 @@ export default function HomePage() {
         <div className="mb-6 flex items-end justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">The lineup</p><h2 className="mt-2 font-display text-2xl font-semibold text-aurora-text sm:text-3xl">Explore electric cars</h2></div><Link to="/catalog" className="shrink-0 text-sm font-semibold text-aurora-text transition hover:text-emerald-700">View all <ArrowRight className="ml-1 inline h-4 w-4" /></Link></div>
         {vehiclesWithPhotos.length ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{vehiclesWithPhotos.slice(0, 3).map((ev, index) => <HomeVehicleCard key={ev._id} ev={ev} index={index} />)}</div> : <Link to="/catalog" className="block rounded-xl border border-aurora-border bg-[#f6f8f7] p-6 text-sm text-aurora-muted transition hover:border-emerald-300">Browse available EVs <ArrowRight className="ml-1 inline h-4 w-4" /></Link>}
       </section>
+
+      {recommended.length > 0 && (
+        <section className="mx-auto max-w-7xl px-5 pb-11 sm:px-8 sm:pb-14 lg:px-12">
+          <div className="mb-6"><p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Picked for you</p><h2 className="mt-2 font-display text-2xl font-semibold text-aurora-text sm:text-3xl">Recommended for you</h2><p className="mt-2 text-sm text-slate-600">Based on your profile, and the EVs you viewed and saved.</p></div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{recommended.map((ev) => <EVMiniCard key={ev._id} ev={ev} />)}</div>
+        </section>
+      )}
 
       <section className="bg-[#f3f8f2]">
         <div className="mx-auto grid max-w-7xl gap-8 px-5 py-10 sm:px-8 sm:py-12 lg:grid-cols-[1fr_1.2fr] lg:items-center lg:px-12">

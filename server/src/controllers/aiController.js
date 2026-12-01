@@ -3,7 +3,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { EV } from '../models/EV.js';
 import { Review } from '../models/Review.js';
 import { Conversation } from '../models/Conversation.js';
-import { Wishlist } from '../models/Wishlist.js';
+import { hasPersonalPreferences, loadPreferenceHistory, personalizedScore } from '../services/recommendationService.js';
 import { calculateRangeComfortScore, conditionMultiplier, rangeComfort, runningCost, toCard } from '../services/rangeService.js';
 
 /* ------------------------------------------------------------------ helpers */
@@ -155,48 +155,6 @@ function makeTools(ctx) {
   };
 }
 
-function hasPersonalPreferences(preferences = {}, history = []) {
-  return Boolean(history.length || preferences.dailyKm || preferences.maxPriceLakh || preferences.minRangeKm || preferences.bodyType || preferences.minSeats);
-}
-
-// Content-based preference score. Each available preference contributes a
-// normalized 0–100 match, and missing preferences are omitted from the average.
-function personalizedScore(car, preferences = {}, history = []) {
-  const parts = [];
-  if (preferences.dailyKm && car.comfort) parts.push([car.comfort.score, 0.3]);
-  if (preferences.maxPriceLakh && car.priceExShowroom != null) {
-    const budget = preferences.maxPriceLakh * 100000;
-    parts.push([Math.max(0, Math.min(100, 100 - Math.max(0, car.priceExShowroom - budget) / budget * 100)), 0.2]);
-  }
-  if (preferences.minRangeKm) {
-    const range = car.realWorldRangeKm ?? car.claimedRangeKm;
-    if (range != null) parts.push([Math.min(100, range / preferences.minRangeKm * 100), 0.1]);
-  }
-  if (preferences.bodyType) {
-    const normalizeType = (value) => /^(mpv|muv)$/i.test(String(value || '')) ? 'muv' : String(value || '').toLowerCase();
-    parts.push([normalizeType(car.bodyType) === normalizeType(preferences.bodyType) ? 100 : 0, 0.1]);
-  }
-  if (preferences.minSeats && car.seats != null) parts.push([Math.min(100, car.seats / preferences.minSeats * 100), 0.1]);
-  if (history.length) {
-    const similarity = (candidate, liked) => {
-      const fields = [];
-      if (candidate.bodyType && liked.bodyType) fields.push([String(candidate.bodyType).toLowerCase() === String(liked.bodyType).toLowerCase() ? 1 : 0, 0.15]);
-      if (candidate.brand && liked.brand) fields.push([String(candidate.brand).toLowerCase() === String(liked.brand).toLowerCase() ? 1 : 0, 0.1]);
-      const numericMatch = (left, right) => right > 0 ? Math.max(0, 1 - Math.abs(left - right) / Math.max(left, right)) : null;
-      if (candidate.priceExShowroom && liked.priceExShowroom) fields.push([numericMatch(candidate.priceExShowroom, liked.priceExShowroom), 0.25]);
-      const candidateRange = candidate.realWorldRangeKm ?? candidate.claimedRangeKm;
-      const likedRange = liked.realWorldRangeKm ?? liked.claimedRangeKm;
-      if (candidateRange && likedRange) fields.push([numericMatch(candidateRange, likedRange), 0.3]);
-      if (candidate.batteryKwh && liked.batteryKwh) fields.push([numericMatch(candidate.batteryKwh, liked.batteryKwh), 0.2]);
-      const weight = fields.reduce((sum, [, w]) => sum + w, 0);
-      return weight ? fields.reduce((sum, [value, w]) => sum + value * w, 0) / weight : 0;
-    };
-    const weight = history.reduce((sum, item) => sum + item.weight, 0);
-    if (weight) parts.push([history.reduce((sum, item) => sum + similarity(car, item.car) * item.weight, 0) / weight * 100, 0.2]);
-  }
-  const totalWeight = parts.reduce((sum, [, weight]) => sum + weight, 0);
-  return totalWeight ? parts.reduce((sum, [score, weight]) => sum + score * weight, 0) / totalWeight : 0;
-}
 
 const S = Type;
 const declarations = [
@@ -476,37 +434,7 @@ export async function chat(req, res, next) {
       minSeats: currentNeeds.minSeats ?? mentionedPreferences.minSeats ?? (Number(profile.familySize) || null),
       bodyType: currentNeeds.bodyType ?? mentionedPreferences.bodyType ?? (profile.preferredBodyType && profile.preferredBodyType !== 'Any' ? profile.preferredBodyType : null),
     };
-    let preferenceHistory = [];
-    if (req.user) {
-      const viewed = [...(profile.recentVehicleViews || [])].slice(-20).reverse();
-      const viewedIds = viewed.map((entry) => String(entry.evId?._id || entry.evId)).filter((id) => mongoose.Types.ObjectId.isValid(id));
-      const savedRows = await Wishlist.find({ userId: req.user._id }).sort({ updatedAt: -1 }).limit(12).select('evId').lean();
-      const savedIds = savedRows.map((row) => String(row.evId));
-      const orderedIds = [...new Set([...savedIds, ...viewedIds])];
-      const historyEvs = orderedIds.length ? await EV.find({ _id: { $in: orderedIds } }).populate('brandId', 'name').lean() : [];
-      const byId = new Map(historyEvs.map((ev) => [String(ev._id), ev]));
-      const viewedPosition = new Map(viewedIds.map((id, index) => [id, index]));
-      const savedSet = new Set(savedIds);
-      preferenceHistory = orderedIds.map((id) => {
-        const ev = byId.get(id);
-        if (!ev) return null;
-        const recencyWeight = 1 / (1 + (viewedPosition.get(id) ?? viewedIds.length));
-        return {
-          weight: savedSet.has(id) ? 1.5 : recencyWeight,
-          car: {
-            name: ev.name,
-            bodyType: ev.bodyType,
-            brand: ev.brandId?.name,
-            priceExShowroom: ev.price?.exShowroom,
-            realWorldRangeKm: ev.range?.realWorldEstimateCity && ev.range?.realWorldEstimateHighway
-              ? Math.round((ev.range.realWorldEstimateCity + ev.range.realWorldEstimateHighway) / 2)
-              : ev.range?.realWorldEstimateCity || ev.range?.realWorldEstimateHighway,
-            claimedRangeKm: ev.range?.claimedWltp || ev.range?.claimedNedc,
-            batteryKwh: ev.battery?.capacityKwh,
-          },
-        };
-      }).filter(Boolean);
-    }
+    const preferenceHistory = await loadPreferenceHistory(req.user);
     const previousAssistant = [...convo.messages].reverse().find((message) => message.role === 'assistant' && message.recommendedEvIds?.length);
     const seenEvIds = [...new Set(convo.messages.flatMap((message) => (message.recommendedEvIds || []).map(String)))];
     const seenEvs = seenEvIds.length ? await EV.find({ _id: { $in: seenEvIds } }).populate('brandId', 'name').select('name brandId').lean() : [];
