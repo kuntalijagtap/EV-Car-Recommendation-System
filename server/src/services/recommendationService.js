@@ -12,6 +12,7 @@ import { toCard } from './rangeService.js';
  *  4. Popularity     – cold-start fallback for guests / users with no signals.
  */
 
+const MIN_CO_SAVES = 5;
 const lakh = (n) => `₹${(n / 100000).toFixed(1)} lakh`;
 const rangeOf = (car) => car.realWorldRangeKm ?? car.claimedRangeKm;
 const normalizeType = (value) => (/^(mpv|muv)$/i.test(String(value || '')) ? 'muv' : String(value || '').toLowerCase());
@@ -143,6 +144,9 @@ export async function alsoWishlisted(evId, limit = 4) {
     { $unwind: '$other' },
     { $match: { 'other.evId': { $ne: id } } },
     { $group: { _id: '$other.evId', count: { $sum: 1 } } },
+    // k-anonymity: never reveal a pairing backed by fewer than MIN_CO_SAVES users,
+    // otherwise one person's wishlist could be inferred from a single co-save.
+    { $match: { count: { $gte: MIN_CO_SAVES } } },
     { $sort: { count: -1 } },
     { $limit: limit * 3 },
   ]);
